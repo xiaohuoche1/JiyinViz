@@ -55,11 +55,17 @@ void  JVModelTick(JVModel *m, float dt);
 /* 某频带的柱高 0..1（已叠 mound 包络 + 灵敏度 + 样式整形） */
 float JVModelColumn(const JVModel *m, int band);
 
-/* 旧接口：按柱高算该层码几块（单层渲染下只用于兼容测试） */
+/* 旧接口：按柱高算该层码几块 */
 int   JVModelTowerCount(float h, int row);
 
 /* 横向轮廓包络（主峰 + 次峰，由参考视频逐列量出） */
 float JVModelMoundEnvelope(float t, float strength);
+
+/* 旧的层参数接口（单层渲染下由 JVVertex 内部不再使用，保留供测试与兼容） */
+float JVModelRowScaleX(int row);
+float JVModelRowScaleY(int row);
+float JVModelRowLift(int row);
+float JVModelRowAlpha(int row);
 
 /* 配色查表 */
 JVRGB JVModelColor(int palette, float depth, float tint);
