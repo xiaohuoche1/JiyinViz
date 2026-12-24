@@ -6,7 +6,7 @@
 #include <stddef.h>
 
 #define JV_BANDS        64   /* 频带数 */
-#define JV_ROWS         5    /* 配色查表用的层数（单层渲染，保留接口） */
+#define JV_ROWS         5    /* 配色查表用的层数 */
 #define JV_MAX_STACK    15   /* 备用上限 */
 
 typedef struct { float x, y, w, h; } JVRect;
@@ -14,11 +14,11 @@ typedef struct { float r, g, b; } JVRGB;
 
 /* ---------- 配色 ---------- */
 enum {
-    JV_PALETTE_CYAN    = 0,   /* 视频同款：青 */
-    JV_PALETTE_ICE     = 1,   /* 冷白冰 */
-    JV_PALETTE_NEON    = 2,   /* 荧光绿 */
-    JV_PALETTE_MAGENTA = 3,   /* 品红紫 */
-    JV_PALETTE_COUNT   = 4
+    JV_PALETTE_CYAN   = 0,   /* 视频同款：青 */
+    JV_PALETTE_ICE    = 1,   /* 冷白冰 */
+    JV_PALETTE_NEON   = 2,   /* 荧光绿 */
+    JV_PALETTE_MAGENTA= 3,   /* 品红紫 */
+    JV_PALETTE_COUNT  = 4
 };
 
 /* ---------- 模型 ---------- */
@@ -52,16 +52,16 @@ void  JVModelFeedLevelBass(JVModel *m, float level, float bass);
 /* 每帧推进：dt 秒。无数据时自然衰减到 0 */
 void  JVModelTick(JVModel *m, float dt);
 
-/* 某频带的柱高 0..1（已叠 mound 包络 + 灵敏度 + 样式整形） */
+/* 某频带的柱高 0..1 */
 float JVModelColumn(const JVModel *m, int band);
 
-/* 旧接口：按柱高算该层码几块 */
+/* 按柱高算该层码几块 */
 int   JVModelTowerCount(float h, int row);
 
 /* 横向轮廓包络（主峰 + 次峰，由参考视频逐列量出） */
 float JVModelMoundEnvelope(float t, float strength);
 
-/* 旧的层参数接口（单层渲染下由 JVVertex 内部不再使用，保留供测试与兼容） */
+/* 层参数接口（单层渲染下保留供测试） */
 float JVModelRowScaleX(int row);
 float JVModelRowScaleY(int row);
 float JVModelRowLift(int row);
@@ -73,7 +73,7 @@ JVRGB JVModelGlowColor(int palette);
 JVRGB JVModelParticleColor(int palette);
 JVRGB JVRGBLerp(JVRGB a, JVRGB b, float t);
 
-/* ---------- 布局 / 交互（纯数学） ---------- */
+/* ---------- 布局 / 交互 ---------- */
 JVRect JVLayoutCompute(float widthFrac, float aspect,
                        float centerX, float centerY,
                        float screenW, float screenH);
