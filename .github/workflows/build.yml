@@ -1,0 +1,161 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # 必须 macOS runner 才能拿 Apple SDK；拿不到时会静默 cancelled（runner_id=0），
+    # 那不是编译失败，POST /rerun 重排即可。
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        scheme: [rootless, roothide]
+    name: build-${{ matrix.scheme }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---------- 1. 不依赖 Apple SDK 的测试 ----------
+      - name: 结构测试（纯 C 逻辑 + 几何）
+        run: |
+          set -e
+          clang -std=c99 -Wall -Wextra -O1 -I src -o /tmp/tm \
+                Tests/test_model.c src/JVModel.c -lm
+          /tmp/tm
+          clang -std=c99 -Wall -Wextra -O1 -I src -o /tmp/tg \
+                Tests/test_vertex.c src/JVModel.c src/JVVertex.c -lm
+          /tmp/tg
+
+      - name: iOS 契约测试
+        run: python3 Tests/test_ios_contract.py .
+
+      - name: 着色器编译校验
+        run: |
+          set -e
+          brew install glslang 2>/dev/null || true
+          glslangValidator -S vert Render/shaders/jv_viz.vert
+          glslangValidator -S frag Render/shaders/jv_viz.frag
+          if LC_ALL=C grep -q '[^ -~	]' Render/shaders/*.vert Render/shaders/*.frag; then
+            echo "着色器含非 ASCII 字符"; exit 1
+          fi
+          grep -q fwidth Render/shaders/jv_viz.frag
+          grep -q GL_OES_standard_derivatives Render/shaders/jv_viz.frag
+
+      - name: 着色器与嵌入代码同步
+        run: |
+          set -e
+          cp Render/JVShaders.m /tmp/prev.m
+          python3 tools/embed_shaders.py
+          cmp /tmp/prev.m Render/JVShaders.m || {
+            echo "JVShaders.m 与 .vert/.frag 不同步"; exit 1; }
+
+      # ---------- 2. 装 Theos ----------
+      - name: 安装 Theos
+        run: |
+          set -e
+          if [ "${{ matrix.scheme }}" = "roothide" ]; then
+            git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
+          else
+            git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          fi
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+
+      - name: 安装依赖
+        run: |
+          set -e
+          brew install ldid xz 2>/dev/null || true
+          ls "$HOME/theos/makefiles/package/" 2>/dev/null || true
+
+      # ---------- 3. 编译打包 ----------
+      - name: 构建（${{ matrix.scheme }}）
+        run: |
+          set -e
+          make clean
+          make package \
+               THEOS_PACKAGE_SCHEME=${{ matrix.scheme }} \
+               THEOS_PACKAGE_DEBUG=0 \
+               FINALPACKAGE=1 \
+               DEBUG=0
+          echo "--- 产物 ---"
+          ls -la packages/ 2>/dev/null || true
+
+      # ---------- 4. 产物断言 ----------
+      - name: 校验 deb 元数据
+        run: |
+          set -e
+          DEB=$(ls packages/*.deb | head -1)
+          echo "DEB=$DEB"
+          ls -la "$DEB"
+          rm -rf /tmp/x && mkdir -p /tmp/x
+          cd /tmp/x
+          ar x "$CI_PROJECT_DIR/$DEB"
+          ls -la
+          for t in control.tar.*; do
+            case "$t" in
+              *.gz)   tar xzf "$t" ;;
+              *.xz)   tar xJf "$t" ;;
+              *.lzma) tar xf "$t" ;;
+            esac
+          done
+          echo "=== control ==="
+          cat control || cat ./control
+          echo "=== 架构断言 ==="
+          grep -q "Architecture: iphoneos-arm64" control || { echo "Architecture 不对"; exit 1; }
+
+      - name: 校验 dylib（架构 / 零基板 / 无加密命令 / 符号）
+        run: |
+          set -e
+          rm -rf /tmp/d && mkdir -p /tmp/d
+          cd /tmp/d
+          ar x "$CI_PROJECT_DIR"/packages/*.deb
+          for t in data.tar.*; do
+            case "$t" in
+              *.gz)   tar xzf "$t" ;;
+              *.xz)   tar xJf "$t" ;;
+              *.lzma) tar xf "$t" ;;
+            esac
+          done
+          DYLIB=$(find . -name 'JiyinViz.dylib' | head -1)
+          test -n "$DYLIB" || { echo "包里没有 JiyinViz.dylib"; exit 1; }
+          ls -la "$DYLIB"
+
+          echo "=== 架构 ==="
+          lipo -info "$DYLIB" | tee /tmp/arch.txt
+          grep -q arm64 /tmp/arch.txt
+
+          echo "=== 依赖（不能有基板） ==="
+          otool -L "$DYLIB" | tee /tmp/libs.txt
+          if grep -qiE 'substrate|ellekit|substitute' /tmp/libs.txt; then
+            echo "依赖了越狱基板"; exit 1
+          fi
+
+          echo "=== 不能有 LC_ENCRYPTION_INFO ==="
+          if otool -l "$DYLIB" | grep -q LC_ENCRYPTION; then
+            echo "存在加密命令"; exit 1
+          fi
+
+          echo "=== 关键符号 ==="
+          for s in _jvEntryInit _JVBuildFrame _JVAudioInstall _rebind_symbols; do
+            nm -gU "$DYLIB" | grep -q " $s$" || { echo "缺符号: $s"; exit 1; }
+          done
+
+      - name: 上传 deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: JiyinViz-${{ matrix.scheme }}
+          path: packages/*.deb
+          if-no-files-found: error
+
+      - name: 失败时上传日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.scheme }}
+          path: |
+            .theos/
+            packages/
+          if-no-files-found: warn
