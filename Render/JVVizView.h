@@ -11,7 +11,7 @@
 @protocol JVVizViewDelegate <NSObject>
 @optional
 // 用户轻点（用于呼出设置）
-- (void)vizViewDidTap:(JVVVizView *)view;
+- (void)vizViewDidTap:(JVVizView *)view;
 // 用户拖到新位置（传归一化的中心点）
 - (void)vizView:(JVVizView *)view didMoveToCenter:(CGPoint)normCenter;
 // 双指捏合改完大小
