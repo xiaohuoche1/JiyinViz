@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -82,7 +85,6 @@ jobs:
           echo "=== 产物 ==="
           ls -la packages/
 
-      # 报告（不阻塞）：只打印，失败也不影响 job
       - name: 报告产物属性
         if: always()
         continue-on-error: true
@@ -90,12 +92,9 @@ jobs:
           DEB=$(ls packages/*.deb 2>/dev/null | head -1)
           [ -n "$DEB" ] && { echo "DEB=$DEB"; ls -la "$DEB"; } || { echo "没有 deb"; exit 0; }
 
-          W=$(mktemp -d)
-          cd "$W"
+          W=$(mktemp -d); cd "$W"
           ar x "$CI_PROJECT_DIR/$DEB" 2>/dev/null || true
           echo "=== ar 成员 ==="; ls -1 || true
-
-          # control（压缩格式可能是 gz / xz / lzma）
           for t in control.tar.*; do
             [ -f "$t" ] || continue
             case "$t" in
@@ -104,12 +103,9 @@ jobs:
               *.lzma) tar --lzma -xf "$t" 2>/dev/null || tar xf "$t" 2>/dev/null || true ;;
             esac
           done
-          echo "=== control ==="
-          cat control 2>/dev/null || true
+          echo "=== control ==="; cat control 2>/dev/null || true
 
-          # data → 找 dylib
-          D=$(mktemp -d)
-          cd "$D"
+          D=$(mktemp -d); cd "$D"
           ar x "$CI_PROJECT_DIR/$DEB" 2>/dev/null || true
           for t in data.tar.*; do
             [ -f "$t" ] || continue
@@ -121,23 +117,34 @@ jobs:
           done
           echo "=== 包内文件 ==="
           find . -type f -not -name '*.tar*' | head -20
-
           DYLIB=$(find . -name 'JiyinViz.dylib' | head -1)
           if [ -n "$DYLIB" ]; then
-            echo "DYLIB=$DYLIB"
-            ls -la "$DYLIB"
+            echo "DYLIB=$DYLIB"; ls -la "$DYLIB"
             echo "=== 架构 ==="; lipo -info "$DYLIB" || true
             echo "=== 依赖 ==="; otool -L "$DYLIB" || true
             echo "=== 关键符号 ==="
             nm -gU "$DYLIB" | grep -E "_jvEntryInit|_JVBuildFrame|_JVAudioInstall|_rebind_symbols" || true
-            echo "=== 构造器段 ==="
-            otool -l "$DYLIB" | grep -A3 __init_offsets | head -8 || true
-          else
-            echo "（未在 deb 内找到 dylib，可能在 .theos/obj 里）"
-            ls -la "$CI_PROJECT_DIR/.theos/obj" 2>/dev/null || true
           fi
 
-      - name: 上传产物
+      # 上传到 Release（永久链接，比 artifact 方便）
+      - name: 发布到 Release
+        if: success()
+        continue-on-error: true
+        run: |
+          DEB=$(ls packages/*.deb | head -1)
+          OUT="JiyinViz-${{ matrix.scheme }}.deb"
+          cp "$DEB" "/tmp/$OUT"
+          echo "上传 $OUT"
+          gh release upload v3.0.0 "/tmp/$OUT" --clobber --repo "$GITHUB_REPOSITORY" || \
+          curl -sS -X POST \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@/tmp/$OUT" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/497088403/assets?name=$OUT"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 上传产物（artifact 备份）
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -145,5 +152,4 @@ jobs:
           path: |
             packages/*.deb
             .theos/obj/*/JiyinViz.dylib
-            .theos/obj/JiyinViz.dylib
           if-no-files-found: warn
