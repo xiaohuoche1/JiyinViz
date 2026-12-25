@@ -16,7 +16,6 @@
 #define JV_FFT_SIZE   (1 << JV_FFT_LOG2)   /* 1024 */
 #define JV_RING_CAP   16384
 
-/* Apple 侧符号 */
 extern OSStatus AudioUnitRender(AudioUnit inUnit, AudioUnitRenderActionFlags *ioActionFlags,
                                 const AudioTimeStamp *inTimeStamp, UInt32 inOutputBusNumber,
                                 UInt32 inNumberFrames, AudioBufferList *ioData);
@@ -88,7 +87,7 @@ static JVAudioUnitRenderFn gOrigAudioUnitRender = NULL;
     os_unfair_lock_lock(&_lock);
     for (NSUInteger i = 0; i < count; i++) {
         float v = samples[i];
-        if (v != v || v > 4.f || v < -4.f) v = 0.f;   /* NaN / 爆音直接丢 */
+        if (v != v || v > 4.f || v < -4.f) v = 0.f;
         _ring[_ringW] = v;
         _ringW = (_ringW + 1) % JV_RING_CAP;
         if (_ringFilled < JV_RING_CAP) _ringFilled++;
@@ -108,7 +107,6 @@ static JVAudioUnitRenderFn gOrigAudioUnitRender = NULL;
     float up = 0.62f, down = 0.10f;
     _level += (rms - _level) * (rms > _level ? up : down);
     _bass  += (bass - _bass) * (bass > _bass ? up : down);
-    /* 伪造频带形状：低频高、高频低 */
     for (int i = 0; i < JV_AUDIO_BANDS; i++) {
         float t = (float)i / (float)(JV_AUDIO_BANDS - 1);
         float shape = 1.f - 0.82f * powf(t, 0.70f);
@@ -146,7 +144,6 @@ static JVAudioUnitRenderFn gOrigAudioUnitRender = NULL;
     float scale = 1.f / (float)JV_FFT_SIZE;
     vDSP_vsmul(_mag, 1, &scale, _mag, 1, JV_FFT_SIZE / 2);
 
-    /* 对数分带：40Hz..14kHz，64 段 */
     const float minF = 40.f, maxF = 14000.f, sr = 44100.f;
     const float binHz = sr / (float)JV_FFT_SIZE;
     const int bins = JV_FFT_SIZE / 2;
@@ -305,14 +302,12 @@ void JVAudioInstall(void) {
     if (done) return;
     done = YES;
 
-    /* AudioUnitRender 是 libAudioToolbox 里的 C 函数，fishhook 可直接改 __la_symbol_ptr */
     struct rebinding rb;
     rb.name = "AudioUnitRender";
     rb.replacement = (void *)jv_AudioUnitRender;
     rb.replaced = (void **)&gOrigAudioUnitRender;
     int rc = rebind_symbols(&rb, 1);
 
-    /* 两个 ObjC 方法用运行时替换，不依赖 substrate */
     Class nodeCls = NSClassFromString(@"AVAudioNode");
     SEL tapSel = NSSelectorFromString(@"installTapOnBus:bufferSize:format:block:");
     Method tapM = nodeCls ? class_getInstanceMethod(nodeCls, tapSel) : NULL;
