@@ -10,7 +10,7 @@
 #import <os/lock.h>
 #import <math.h>
 #import <string.h>
-#include "fishhook.h"
+#include "../Support/fishhook.h"
 
 #define JV_FFT_LOG2   10
 #define JV_FFT_SIZE   (1 << JV_FFT_LOG2)   /* 1024 */
@@ -248,14 +248,12 @@ static OSStatus jv_AudioUnitRender(AudioUnit inUnit, AudioUnitRenderActionFlags 
 
     NSUInteger bytesPerFrame = buf->mDataByteSize / frames;
     if (bytesPerFrame >= 4) {
-        /* float32（可能多声道交织，这里按 interleaved 抽样第一声道） */
         NSUInteger n = buf->mDataByteSize / 4;
         if (n > 0 && n <= 65536) {
             const float *f = (const float *)buf->mData;
             [[JVAudio shared] feedFloat:f count:n];
         }
     } else if (bytesPerFrame >= 2) {
-        /* int16 */
         NSUInteger n = buf->mDataByteSize / 2;
         if (n > 0 && n <= 65536) {
             const int16_t *s = (const int16_t *)buf->mData;
