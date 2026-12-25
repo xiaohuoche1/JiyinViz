@@ -81,6 +81,11 @@ static void jv_sendEvent(id self_, SEL _cmd, UIEvent *event);
             case UITouchPhaseCancelled:
                 finished++;
                 break;
+            default:
+                /* iOS 17 新增 UITouchPhaseRegionEntered/Moved/Exited，
+                   以及往后可能再加的枚举 —— 一律按「手指仍在屏上」处理 */
+                active++;
+                break;
         }
     }
 
@@ -152,7 +157,6 @@ static void jv_sendEvent(id self_, SEL _cmd, UIEvent *event) {
     /* 只观察别人的窗口；自己的悬浮窗不参与判手势 */
     if (event && ![self_ isKindOfClass:[JVOverlayWindow class]]) {
         @try {
-            /* 用 respondsTo 兜一层，避免极端情况下 type 不可读 */
             if ([event respondsToSelector:@selector(type)] &&
                 event.type == UIEventTypeTouches) {
                 JVTapWatcher *w = [JVTapWatcher shared];
