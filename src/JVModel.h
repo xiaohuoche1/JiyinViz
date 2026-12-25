@@ -5,9 +5,9 @@
 
 #include <stddef.h>
 
-#define JV_BANDS        64   /* 频带数 */
-#define JV_ROWS         5    /* 配色查表用的层数 */
-#define JV_MAX_STACK    15   /* 备用上限 */
+#define JV_BANDS        64   /* 频带数（= 纹理宽度） */
+#define JV_ROWS         5    /* 3D 深度层数 */
+#define JV_MAX_STACK    15   /* 每层最多码几个方块 */
 
 typedef struct { float x, y, w, h; } JVRect;
 typedef struct { float r, g, b; } JVRGB;
@@ -32,7 +32,7 @@ typedef struct {
     float bassRaw;            /* 未平滑的原始低频能量 */
     float bassRawPrev;        /* 上一帧原始低频，用于判「上升沿」 */
     float bassFast, bassSlow; /* 重拍检测包络 */
-    float lastBeat;           /* 最近重拍时间戳（秒） */
+    float lastBeat;           /* 最近重拍时间戳（秒，调用方给） */
     float beatPulse;          /* 0..1 重拍闪光，指数衰减 */
     float time;
     int   style;
@@ -45,35 +45,35 @@ void  JVModelSetStyle(JVModel *m, int style);
 void  JVModelSetSensitivity(JVModel *m, float sensitivity);
 void  JVModelReset(JVModel *m);
 
-/* 喂数据：n 可以 != JV_BANDS，内部按对数重采样 */
+/* 喂数据：n 可以 != JV_BANDS，内部按对数重采样；任意线程由调用方保证 */
 void  JVModelFeedBands(JVModel *m, const float *bands, int n);
 void  JVModelFeedLevelBass(JVModel *m, float level, float bass);
 
 /* 每帧推进：dt 秒。无数据时自然衰减到 0 */
 void  JVModelTick(JVModel *m, float dt);
 
-/* 某频带的柱高 0..1 */
+/* 某频带的柱高 0..1（已叠 mound 包络 + 灵敏度 + 样式整形） */
 float JVModelColumn(const JVModel *m, int band);
 
-/* 按柱高算该层码几块 */
+/* 视觉效果用：h 为柱高，返回该深度层应该码几块方块（0..JV_MAX_STACK） */
 int   JVModelTowerCount(float h, int row);
 
-/* 横向轮廓包络（主峰 + 次峰，由参考视频逐列量出） */
+/* 中心隆起的包络（视频里那种圆丘轮廓）。t 为 0..1 的横向位置 */
 float JVModelMoundEnvelope(float t, float strength);
 
-/* 层参数接口（单层渲染下保留供测试） */
+/* 方块在 3D 层里的横向收缩 / 纵向收缩 / 抬高 / 不透明度 */
 float JVModelRowScaleX(int row);
 float JVModelRowScaleY(int row);
 float JVModelRowLift(int row);
 float JVModelRowAlpha(int row);
 
-/* 配色查表 */
+/* 配色查表：depth 0(前)..1(后)，tint 0..1 亮度 */
 JVRGB JVModelColor(int palette, float depth, float tint);
 JVRGB JVModelGlowColor(int palette);
 JVRGB JVModelParticleColor(int palette);
 JVRGB JVRGBLerp(JVRGB a, JVRGB b, float t);
 
-/* ---------- 布局 / 交互 ---------- */
+/* ---------- 布局 / 交互（纯数学，便于测试） ---------- */
 JVRect JVLayoutCompute(float widthFrac, float aspect,
                        float centerX, float centerY,
                        float screenW, float screenH);
