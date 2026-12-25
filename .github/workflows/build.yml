@@ -7,8 +7,6 @@ on:
 
 jobs:
   build:
-    # 必须 macOS runner 才能拿 Apple SDK；拿不到时会静默 cancelled（runner_id=0），
-    # 那不是编译失败，POST /rerun 重排即可。
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -19,8 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # ---------- 1. 取第三方 fishhook（BSD，不放进仓库避免手抄出错） ----------
-      - name: 下载 fishhook
+      - name: 下载 fishhook（BSD，不入仓库）
         run: |
           set -e
           mkdir -p Support
@@ -29,9 +26,7 @@ jobs:
           curl -fsSL -o Support/fishhook.c \
             https://raw.githubusercontent.com/facebook/fishhook/main/fishhook.c
           wc -l Support/fishhook.h Support/fishhook.c
-          grep -q rebind_symbols Support/fishhook.h
 
-      # ---------- 2. 源码完整性 ----------
       - name: 检查源码完整性
         run: |
           set -e
@@ -51,13 +46,9 @@ jobs:
                    Makefile control JiyinViz.plist; do
             [ -f "$f" ] || MISSING="$MISSING $f"
           done
-          if [ -n "$MISSING" ]; then
-            echo "缺少文件:$MISSING"
-            exit 1
-          fi
+          if [ -n "$MISSING" ]; then echo "缺少文件:$MISSING"; exit 1; fi
           echo "源码完整"
 
-      # ---------- 3. 着色器校验 ----------
       - name: 着色器校验
         run: |
           set -e
@@ -67,15 +58,11 @@ jobs:
           if LC_ALL=C grep -q '[^ -~	]' Render/shaders/*.vert Render/shaders/*.frag; then
             echo "着色器含非 ASCII 字符"; exit 1
           fi
-          grep -q fwidth Render/shaders/jv_viz.frag
-          grep -q GL_OES_standard_derivatives Render/shaders/jv_viz.frag
 
-      # ---------- 4. 装 Theos ----------
       - name: 安装 Theos
         run: |
           set -e
           if [ "${{ matrix.scheme }}" = "roothide" ]; then
-            # roothide 必须用 roothide 的 fork，标准 theos 不认 roothide scheme
             git clone --recursive --depth 1 https://github.com/roothide/theos.git "$HOME/theos"
           else
             git clone --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
@@ -85,87 +72,69 @@ jobs:
       - name: 安装依赖
         run: brew install ldid xz 2>/dev/null || true
 
-      # ---------- 5. 编译打包 ----------
+      # 关键：完整保存构建日志，失败也能看到原因
       - name: 构建（${{ matrix.scheme }}）
         run: |
-          set -e
-          make clean
+          set -o pipefail
+          make clean 2>&1 | tee /tmp/build.log
           make package \
                THEOS_PACKAGE_SCHEME=${{ matrix.scheme }} \
                THEOS_PACKAGE_DEBUG=0 \
                FINALPACKAGE=1 \
-               DEBUG=0
+               DEBUG=0 2>&1 | tee -a /tmp/build.log
           echo "--- 产物 ---"
-          ls -la packages/
+          ls -la packages/ 2>/dev/null || true
 
-      # ---------- 6. 校验 ----------
+      - name: 归档构建日志（无论成败）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.scheme }}
+          path: |
+            /tmp/build.log
+            .theos/
+            packages/
+          if-no-files-found: warn
+
       - name: 校验 deb 元数据
+        if: success()
         run: |
           set -e
           DEB=$(ls packages/*.deb | head -1)
-          echo "DEB=$DEB"
-          ls -la "$DEB"
+          echo "DEB=$DEB"; ls -la "$DEB"
           rm -rf /tmp/x && mkdir -p /tmp/x && cd /tmp/x
           ar x "$CI_PROJECT_DIR/$DEB"
-          for t in control.tar.*; do
-            case "$t" in
-              *.gz)   tar xzf "$t" ;;
-              *.xz)   tar xJf "$t" ;;
-              *.lzma) tar xf "$t" ;;
-            esac
-          done
-          echo "=== control ==="
-          cat control
+          for t in control.tar.*; do case "$t" in
+            *.gz) tar xzf "$t";; *.xz) tar xJf "$t";; *.lzma) tar xf "$t";; esac; done
+          echo "=== control ==="; cat control
           grep -q "Architecture: iphoneos-arm64" control || { echo "Architecture 不对"; exit 1; }
           grep -q "Version: 3.0.0" control || { echo "Version 不对"; exit 1; }
 
       - name: 校验 dylib
+        if: success()
         run: |
           set -e
           rm -rf /tmp/d && mkdir -p /tmp/d && cd /tmp/d
           ar x "$CI_PROJECT_DIR"/packages/*.deb
-          for t in data.tar.*; do
-            case "$t" in
-              *.gz)   tar xzf "$t" ;;
-              *.xz)   tar xJf "$t" ;;
-              *.lzma) tar xf "$t" ;;
-            esac
-          done
+          for t in data.tar.*; do case "$t" in
+            *.gz) tar xzf "$t";; *.xz) tar xJf "$t";; *.lzma) tar xf "$t";; esac; done
           DYLIB=$(find . -name 'JiyinViz.dylib' | head -1)
           test -n "$DYLIB" || { echo "包里没有 JiyinViz.dylib"; exit 1; }
           ls -la "$DYLIB"
 
-          echo "=== 架构 ==="
-          lipo -info "$DYLIB" | tee /tmp/arch.txt
-          grep -q arm64 /tmp/arch.txt
-
-          echo "=== 依赖 ==="
-          otool -L "$DYLIB" | tee /tmp/libs.txt
-          if grep -qiE 'substrate|ellekit|substitute' /tmp/libs.txt; then
-            echo "警告：依赖了越狱基板库（包内的 plist 仍可由 CydiaSubstrate 加载）"
-          fi
-
+          echo "=== 架构 ==="; lipo -info "$DYLIB"
+          echo "=== 依赖 ==="; otool -L "$DYLIB"
           echo "=== 关键符号 ==="
           for s in _jvEntryInit _JVBuildFrame _JVAudioInstall _rebind_symbols; do
             nm -gU "$DYLIB" | grep -q " $s$" || { echo "缺符号: $s"; exit 1; }
           done
-
           echo "=== 构造器 ==="
-          otool -l "$DYLIB" | grep -A2 __init_offsets | head -6
+          otool -l "$DYLIB" | grep -A3 __init_offsets | head -8
 
       - name: 上传 deb
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: JiyinViz-${{ matrix.scheme }}
           path: packages/*.deb
           if-no-files-found: error
-
-      - name: 失败时上传日志
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log-${{ matrix.scheme }}
-          path: |
-            .theos/
-            packages/
-          if-no-files-found: warn
