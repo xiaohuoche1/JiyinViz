@@ -82,32 +82,61 @@ jobs:
           echo "=== 产物 ==="
           ls -la packages/
 
-      # 报告 dylib 的关键属性（不硬断言，避免挡住产物）
-      - name: 报告 dylib 属性
+      # 报告（不阻塞）：只打印，失败也不影响 job
+      - name: 报告产物属性
         if: always()
+        continue-on-error: true
         run: |
-          set +e
           DEB=$(ls packages/*.deb 2>/dev/null | head -1)
-          echo "DEB=$DEB"; ls -la "$DEB"
-          rm -rf /tmp/d && mkdir -p /tmp/d && cd /tmp/d
-          ar x "$CI_PROJECT_DIR/$DEB"
-          for t in data.tar.*; do case "$t" in
-            *.gz) tar xzf "$t";; *.xz) tar xJf "$t";; *.lzma) tar xf "$t";; esac; done
-          echo "=== 包内文件 ==="
-          find . -type f | head -20
-          DYLIB=$(find . -name 'JiyinViz.dylib' | head -1)
-          echo "DYLIB=$DYLIB"; ls -la "$DYLIB"
-          echo "=== 架构 ==="; lipo -info "$DYLIB"
-          echo "=== 依赖 ==="; otool -L "$DYLIB"
-          echo "=== 关键符号 ==="
-          nm -gU "$DYLIB" | grep -E "_jvEntryInit|_JVBuildFrame|_JVAudioInstall|_rebind_symbols"
-          echo "=== 构造器段 ==="
-          otool -l "$DYLIB" | grep -A3 __init_offsets | head -8
-          echo "=== control ==="
-          ar p "$CI_PROJECT_DIR/$DEB" control.tar.gz > /tmp/c.tar.gz 2>/dev/null
-          mkdir -p /tmp/cc && tar xzf /tmp/c.tar.gz -C /tmp/cc 2>/dev/null && cat /tmp/cc/control
+          [ -n "$DEB" ] && { echo "DEB=$DEB"; ls -la "$DEB"; } || { echo "没有 deb"; exit 0; }
 
-      # 上传 deb 与 dylib（dylib 单独也传，方便直接取）
+          W=$(mktemp -d)
+          cd "$W"
+          ar x "$CI_PROJECT_DIR/$DEB" 2>/dev/null || true
+          echo "=== ar 成员 ==="; ls -1 || true
+
+          # control（压缩格式可能是 gz / xz / lzma）
+          for t in control.tar.*; do
+            [ -f "$t" ] || continue
+            case "$t" in
+              *.gz) tar xzf "$t" 2>/dev/null || true ;;
+              *.xz) tar xJf "$t" 2>/dev/null || true ;;
+              *.lzma) tar --lzma -xf "$t" 2>/dev/null || tar xf "$t" 2>/dev/null || true ;;
+            esac
+          done
+          echo "=== control ==="
+          cat control 2>/dev/null || true
+
+          # data → 找 dylib
+          D=$(mktemp -d)
+          cd "$D"
+          ar x "$CI_PROJECT_DIR/$DEB" 2>/dev/null || true
+          for t in data.tar.*; do
+            [ -f "$t" ] || continue
+            case "$t" in
+              *.gz) tar xzf "$t" 2>/dev/null || true ;;
+              *.xz) tar xJf "$t" 2>/dev/null || true ;;
+              *.lzma) tar --lzma -xf "$t" 2>/dev/null || tar xf "$t" 2>/dev/null || true ;;
+            esac
+          done
+          echo "=== 包内文件 ==="
+          find . -type f -not -name '*.tar*' | head -20
+
+          DYLIB=$(find . -name 'JiyinViz.dylib' | head -1)
+          if [ -n "$DYLIB" ]; then
+            echo "DYLIB=$DYLIB"
+            ls -la "$DYLIB"
+            echo "=== 架构 ==="; lipo -info "$DYLIB" || true
+            echo "=== 依赖 ==="; otool -L "$DYLIB" || true
+            echo "=== 关键符号 ==="
+            nm -gU "$DYLIB" | grep -E "_jvEntryInit|_JVBuildFrame|_JVAudioInstall|_rebind_symbols" || true
+            echo "=== 构造器段 ==="
+            otool -l "$DYLIB" | grep -A3 __init_offsets | head -8 || true
+          else
+            echo "（未在 deb 内找到 dylib，可能在 .theos/obj 里）"
+            ls -la "$CI_PROJECT_DIR/.theos/obj" 2>/dev/null || true
+          fi
+
       - name: 上传产物
         if: always()
         uses: actions/upload-artifact@v4
