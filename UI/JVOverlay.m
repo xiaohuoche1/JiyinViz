@@ -3,7 +3,7 @@
 #import "JVOverlay.h"
 #import "JVOverlayWindow.h"
 #import "JVBadgeView.h"
-#import "JVVizView.h"
+#import "../Render/JVVizView.h"
 #import "JVPanel.h"
 #import "JVTapWatcher.h"
 #import "../Support/JVPrefs.h"
@@ -199,7 +199,6 @@
         [_viz stop];
     }
     [_badge setActive:visible];
-    /* 面板跟着一起收，避免留个空壳 */
     if (!visible && _panel) [self hideSettings];
     JV_LOG(@"频谱 %@", visible ? @"显示" : @"隐藏");
 }
@@ -237,7 +236,6 @@
     CGSize S = _win.bounds.size;
     if (S.width < 2) return;
 
-    /* 自动大小：屏幕越窄相对铺得越满；宽屏留些边，看起来不像糊满 */
     CGFloat frac;
     if (S.width < 380.f) frac = 0.98f;
     else if (S.width < 430.f) frac = 0.94f;
@@ -247,7 +245,6 @@
     JVPrefsSetFloat(@"width", (float)frac);
     _viz.widthFraction = frac;
 
-    /* 自动位置：水平居中，竖直放在画面偏上（避开底部文案与右侧按钮） */
     CGPoint nc = CGPointMake(0.5f, 0.40f);
     JVPrefsSetFloat(@"nx", nc.x);
     JVPrefsSetFloat(@"ny", nc.y);
@@ -270,7 +267,6 @@
     _panel = [[JVPanel alloc] initWithSize:_win.bounds.size];
     [_panel setLocked:_locked];
     [_win.rootViewController.view addSubview:_panel];
-    /* 面板出现时把面板加入可交互列表 */
     _win.interactiveViews = @[ _panel, _viz, _badge ];
     JV_LOG(@"设置面板已打开");
 }
