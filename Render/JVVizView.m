@@ -24,7 +24,6 @@ static JVDraw gDraw;
 @implementation JVEAGLLayer
 - (instancetype)init {
     if ((self = [super init])) {
-        /* 关键：不透明=NO 才能和下面的内容混合出「浮在屏幕上」的观感 */
         self.opaque = NO;
         self.drawableProperties = @{
             kEAGLDrawablePropertyRetainedBacking: @NO,
@@ -52,6 +51,7 @@ static JVDraw gDraw;
     BOOL _started;
     BOOL _inBackground;
     int  _frameSkip;
+    BOOL _loggedFirstFrame;
 
     CGPoint _panStartCenter;
     UIPanGestureRecognizer *_pan;
@@ -102,7 +102,6 @@ static JVDraw gDraw;
     _pan.maximumNumberOfTouches = 1;
     [self addGestureRecognizer:_pan];
 
-    /* 双指捏合调大小（锁定时禁用，和拖动一起） */
     _pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(handlePinch:)];
     [self addGestureRecognizer:_pinch];
 
@@ -224,7 +223,6 @@ static JVDraw gDraw;
     CGFloat f = _pinchStartFrac * g.scale;
     f = MAX(0.20f, MIN(1.0f, f));
 
-    /* 直接改宽度，不触发重新布局循环 */
     _widthFraction = f;
     UIView *host = self.superview;
     if (host) {
@@ -311,7 +309,6 @@ static GLuint jvCompile(GLenum type, const char *src, const char *tag) {
     _uViewSize   = glGetUniformLocation(_prog, "uViewSize");
     _uPixelRatio = glGetUniformLocation(_prog, "uPixelRatio");
 
-    /* 缺任何一个必需属性都视为失败，不带着半残管线跑 */
     if (_aPos < 0 || _aLocal < 0 || _aHalf < 0 || _aRad < 0 ||
         _aColor < 0 || _aShade < 0 || _aMode < 0 ||
         _uViewSize < 0 || _uPixelRatio < 0) {
@@ -355,12 +352,14 @@ static GLuint jvCompile(GLenum type, const char *src, const char *tag) {
     _started = YES;
     if (_inBackground) return;
     if (!_glReady && ![self setupGL]) {
+        NSLog(@"[Jiyin] GL 初始化失败，频谱无法显示");
         _started = NO;
         return;
     }
+    NSLog(@"[Jiyin] 频谱 start frame=%@ scale=%.2f gl=%@",
+          NSStringFromCGRect(self.frame), self.contentScaleFactor, _glReady ? @"ok" : @"未就绪");
     if (!_link) {
         _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
-        /* 30fps：频谱刷新没那么敏感，省电也不影响观感 */
         if ([_link respondsToSelector:@selector(setPreferredFramesPerSecond:)]) {
             _link.preferredFramesPerSecond = 30;
         } else {
@@ -407,11 +406,28 @@ static GLuint jvCompile(GLenum type, const char *src, const char *tag) {
     _lastTick = now;
     if (dt <= 0.f || dt > 0.5f) dt = 1.f / 30.f;
 
-    /* FFT 每两帧一次即可，节省 CPU */
     if (++_frameSkip % 2 == 0) [[JVAudio shared] computeSpectrum];
 
     float bands[JV_AUDIO_BANDS];
     [[JVAudio shared] copyBands:bands count:JV_AUDIO_BANDS];
+
+    /* 没接到音频时（AudioUnitRender 挂不上 / 抖音走硬件直通），
+       每个频带都是 0，几何会生成 0 个方块 → 画面全空，看起来像没生效。
+       这里给一份静态待机形态：有声音就立刻被真实数据覆盖。
+       目的是「装上去先看得见」，而不是假装在跳。 */
+    BOOL silence = YES;
+    for (int i = 0; i < JV_AUDIO_BANDS; i++) {
+        if (bands[i] > 0.002f) { silence = NO; break; }
+    }
+    if (silence) {
+        for (int i = 0; i < JV_AUDIO_BANDS; i++) {
+            float t = (float)i / (float)(JV_AUDIO_BANDS - 1);
+            float env = JVModelMoundEnvelope(t, 1.0f);
+            float breathe = 0.16f + 0.03f * sinf((float)(_model.time * 1.6f + t * 6.0f));
+            bands[i] = env * breathe;
+        }
+    }
+
     JVModelFeedBands(&_model, bands, JV_AUDIO_BANDS);
     JVModelTick(&_model, dt);
 
@@ -428,6 +444,28 @@ static GLuint jvCompile(GLenum type, const char *src, const char *tag) {
     JVBuildFrame(&_model, (float)sz.width, (float)sz.height, &_cfg, &gDraw);
 
     glBindRenderbuffer(GL_RENDERBUFFER, _colorRB);
+
+    /* 关键：viewport 必须按 renderbuffer 的实际像素尺寸设置。
+       CAEAGLLayer 的 backing 是 点 × contentScale，若不设 viewport，
+       GL 会用默认值把整幅画到视口外 —— 表现为「什么都不显示」。 */
+    GLint rbW = 0, rbH = 0;
+    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_WIDTH, &rbW);
+    glGetRenderbufferParameteriv(GL_RENDERBUFFER, GL_RENDERBUFFER_HEIGHT, &rbH);
+    if (rbW <= 1 || rbH <= 1) {
+        rbW = (GLint)(sz.width * self.contentScaleFactor);
+        rbH = (GLint)(sz.height * self.contentScaleFactor);
+        if (rbW <= 1) rbW = 1170;
+        if (rbH <= 1) rbH = 2532;
+    }
+    glViewport(0, 0, rbW, rbH);
+
+    if (!_loggedFirstFrame) {
+        _loggedFirstFrame = YES;
+        NSLog(@"[Jiyin] 首帧 viewport=%dx%d bounds=%.0fx%.0f scale=%.2f 方块=%d 丝=%d 粒=%d",
+              rbW, rbH, sz.width, sz.height, self.contentScaleFactor,
+              gDraw.blockCount, gDraw.threadCount, gDraw.particleCount);
+    }
+
     glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(_prog);
     glUniform2f(_uViewSize, (float)sz.width, (float)sz.height);
