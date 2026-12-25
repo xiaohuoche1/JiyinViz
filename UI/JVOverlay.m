@@ -33,7 +33,7 @@
 - (instancetype)init {
     if ((self = [super init])) {
         _locked = JVPrefsBool(@"locked", NO);
-        _visible = JVPrefsBool(@"visible", YES);   /* 默认开着，装上就能看到 */
+        _visible = JVPrefsBool(@"visible", YES);
         _widthFrac = JVPrefsFloat(@"width", 0.94f);
     }
     return self;
@@ -97,7 +97,7 @@
         if (host.windowScene) _win.windowScene = host.windowScene;
     }
     [_win makeKeyAndVisible];
-    [host makeKeyWindow];   /* 把 keyWindow 还给抖音，避免键盘/输入异常 */
+    [host makeKeyWindow];
 
     /* ---- 频谱 ---- */
     _viz = [[JVVizView alloc] initWithFrame:CGRectZero];
@@ -111,6 +111,19 @@
 
     CGPoint nc = CGPointMake(JVPrefsFloat(@"nx", 0.5f), JVPrefsFloat(@"ny", 0.40f));
     [_viz applyNormCenter:nc inBounds:S];
+
+    /* 兜底：applyNormCenter 内部可能因为 view 还没进 window 而不触发 layout，
+       这里强制走一遍，保证 frame 不是 0x0（否则 GL viewport 为 0，什么都不显示） */
+    [vc.view setNeedsLayout];
+    [vc.view layoutIfNeeded];
+    if (_viz.frame.size.width < 4.f || _viz.frame.size.height < 4.f) {
+        CGFloat w = S.width * _widthFrac;
+        _viz.frame = CGRectMake((S.width - w) * 0.5f, S.height * 0.40f - w / 8.f,
+                                w, w / 4.0f);
+        JV_LOG(@"frame 异常，强制设为 %@", NSStringFromCGRect(_viz.frame));
+    }
+    JV_LOG(@"频谱 frame=%@ 可见=%d", NSStringFromCGRect(_viz.frame), _visible);
+
     if (_visible) [_viz start];
 
     /* ---- 悬浮图标 ---- */
