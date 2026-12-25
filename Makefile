@@ -19,15 +19,22 @@ JiyinViz_FILES = src/JVModel.c src/JVVertex.c \
                  Support/JVPrefs.m Support/JVEntry.m \
                  Support/fishhook.c
 
-# 头文件搜索路径：把工程根、src、Support 都加进去，
-# 这样 #include "fishhook.h" 和 #import "JVModel.h" 都能解析
+# 头文件搜索路径：工程根 / src / Support / Render / UI 全加上，
+# 这样裸文件名 #import 也能解析（Theos 默认只搜当前文件所在目录）
 JiyinViz_CFLAGS = -fobjc-arc -O2 \
                   -I$(THEOS_PROJECT_DIR) \
                   -I$(THEOS_PROJECT_DIR)/src \
                   -I$(THEOS_PROJECT_DIR)/Support \
+                  -I$(THEOS_PROJECT_DIR)/Render \
+                  -I$(THEOS_PROJECT_DIR)/UI \
                   -Wno-deprecated-declarations \
                   -Wno-nullability-completeness \
-                  -Wno-unused-parameter
+                  -Wno-unused-parameter \
+                  -Wno-unused-variable \
+                  -Wno-unused-function \
+                  -Wno-shorten-64-to-32 \
+                  -Wno-objc-redundant-literal-use \
+                  -Wno-error
 
 JiyinViz_FRAMEWORKS = UIKit Foundation QuartzCore OpenGLES AVFoundation \
                       AudioToolbox Accelerate CoreMedia
