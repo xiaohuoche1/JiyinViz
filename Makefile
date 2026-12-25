@@ -1,6 +1,5 @@
 # 季音 频谱 (JiyinViz)
 # 目标：iOS 15.0–17.3.1 全系列机型，arm64 + arm64e
-# 零基板依赖：只用 fishhook + objc runtime，不链 substrate / ellekit / substitute
 #
 # 打包：
 #   make clean package THEOS_PACKAGE_SCHEME=rootless THEOS_PACKAGE_DEBUG=0
@@ -19,13 +18,22 @@ JiyinViz_FILES = src/JVModel.c src/JVVertex.c \
                  UI/JVOverlayWindow.m UI/JVTapWatcher.m \
                  Support/JVPrefs.m Support/JVEntry.m \
                  Support/fishhook.c
-JiyinViz_CFLAGS = -fobjc-arc -O2 -I$(THEOS_PROJECT_DIR)/src \
-                  -Wno-deprecated-declarations -Wno-nullability-completeness
+
+# 头文件搜索路径：把工程根、src、Support 都加进去，
+# 这样 #include "fishhook.h" 和 #import "JVModel.h" 都能解析
+JiyinViz_CFLAGS = -fobjc-arc -O2 \
+                  -I$(THEOS_PROJECT_DIR) \
+                  -I$(THEOS_PROJECT_DIR)/src \
+                  -I$(THEOS_PROJECT_DIR)/Support \
+                  -Wno-deprecated-declarations \
+                  -Wno-nullability-completeness \
+                  -Wno-unused-parameter
+
 JiyinViz_FRAMEWORKS = UIKit Foundation QuartzCore OpenGLES AVFoundation \
                       AudioToolbox Accelerate CoreMedia
-# 不链接 substrate 的 hook API —— 只用 fishhook + objc runtime。
-# 但包本身仍声明 mobilesubstrate 依赖，因为 deb 装到越狱环境，
-# 由 CydiaSubstrate 按 DynamicLibraries 里的 plist 负责加载。
+
+# 不链接 substrate 的 hook API（只用 fishhook + objc runtime）；
+# 包本身保留 mobilesubstrate 依赖，由 CydiaSubstrate 按 plist 加载。
 JiyinViz_LIBRARIES =
 
 include $(THEOS_MAKE_PATH)/tweak.mk
